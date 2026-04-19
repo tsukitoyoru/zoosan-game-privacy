@@ -475,6 +475,7 @@ export default function App() {
   // ── ゲーム ──
   const CSIZE = getCellSize(N);
   const CELL_STEP = CSIZE + 1;
+  const BOARD_W = CSIZE * N + (N - 1) + 4 + 2; // cells + gaps + border×2 + padding×2
   const vms = over ? [] : getMoves(board, cur, N).map(([r, c]) => `${r},${c}`);
   const [p1, p2] = getScore(board, bonus, N, scoringMode);
   const merges = scoringMode === 'square' ? findMerges(board, N) : [];
@@ -494,13 +495,13 @@ export default function App() {
     <SafeAreaView style={s.screen}>
       <StatusBar style="dark" />
 
-      <View style={[{ width: PHYS_BOARD }, s.menuRow]}>
+      <View style={[{ width: BOARD_W }, s.menuRow]}>
         <TouchableOpacity style={s.menuBtn} onPress={openMenu} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Text style={s.menuBtnTxt}>≡</Text>
         </TouchableOpacity>
       </View>
 
-      <View style={[s.scorebar, { width: PHYS_BOARD }]}>
+      <View style={[s.scorebar, { width: BOARD_W }]}>
         <View style={[s.pinfo, cur === 1 && !over && s.piActive]}>
           <Image source={IMAGES[0]} style={{ width: piImgSize, height: piImgSize, resizeMode: 'contain' }} />
           <Text style={s.piScore}>{p1}</Text>
@@ -511,7 +512,7 @@ export default function App() {
         </View>
       </View>
 
-      <View style={[s.board, { width: PHYS_BOARD }]}>
+      <View style={[s.board, { width: BOARD_W }]}>
         {Array.from({ length: N }, (_, r) => (
           <View key={r} style={s.boardRow}>
             {Array.from({ length: N }, (_, c) => {
@@ -549,7 +550,7 @@ export default function App() {
       <Text style={s.msg}>{skipMsg || (!over ? turnLabel : '')}</Text>
 
       {over && (
-        <View style={[s.resultPanel, { width: PHYS_BOARD }]}>
+        <View style={[s.resultPanel, { width: BOARD_W }]}>
           <Text style={s.resultTitle}>{result}</Text>
           <View style={s.resultRow}>
             <Image source={IMAGES[0]} style={s.resImg} />
