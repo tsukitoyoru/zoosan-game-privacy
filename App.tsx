@@ -23,6 +23,12 @@ const DIRS: [number, number][] = [
 ];
 
 const WT: Record<number, number[][]> = {
+  4: [
+    [100,-20,-20,100],
+    [-20,-30,-30,-20],
+    [-20,-30,-30,-20],
+    [100,-20,-20,100],
+  ],
   6: [
     [100,-20,10,10,-20,100],
     [-20,-30, 1, 1,-30,-20],
@@ -89,6 +95,38 @@ function calcScore(b: Board, bmap: BMap, N: number): [number, number] {
   return [p1, p2];
 }
 
+const SQUARE_MULT: Record<number, number> = { 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8 };
+const SQUARE_ROWS: Record<number, string[]> = {
+  4: ['2ます×2ますのぞう→2ばい', '3ます×3ますのぞう→3ばい', '4ます×4ますのぞう→4ばい'],
+  6: ['2ます×2ますのぞう→2ばい', '3ます×3ますのぞう→3ばい', '4ます×4ますのぞう→4ばい', '5ます×5ますのぞう→5ばい', '6ます×6ますのぞう→6ばい'],
+  8: ['2ます×2ますのぞう→2ばい', '3ます×3ますのぞう→3ばい', '4ます×4ますのぞう→4ばい', '5ます×5ますのぞう→5ばい', '6ます×6ますのぞう→6ばい', '7ます×7ますのぞう→7ばい', '8ます×8ますのぞう→8ばい'],
+};
+
+function calcScoreSquare(b: Board, N: number): [number, number] {
+  const merges = findMerges(b, N);
+  const cellMult = new Map<string, number>();
+  for (const { r, c, size } of merges) {
+    const mult = SQUARE_MULT[size] ?? size;
+    for (let dr = 0; dr < size; dr++)
+      for (let dc = 0; dc < size; dc++)
+        cellMult.set(`${r+dr},${c+dc}`, mult);
+  }
+  let p1 = 0, p2 = 0;
+  for (let r = 0; r < N; r++)
+    for (let c = 0; c < N; c++) {
+      const v = b[r][c];
+      const pts = cellMult.get(`${r},${c}`) ?? 1;
+      if (v === 1) p1 += pts;
+      else if (v === 2) p2 += pts;
+    }
+  return [p1, p2];
+}
+
+function getScore(b: Board, bmap: BMap, n: number, sm: string): [number, number] {
+  if (sm === 'square') return calcScoreSquare(b, n);
+  return calcScore(b, bmap, n);
+}
+
 function evalBoard(b: Board, N: number): number {
   const wt = WT[N];
   let s = 0;
@@ -127,25 +165,26 @@ function minimax(b: Board, depth: number, alpha: number, beta: number, max: bool
   }
 }
 
-function cpuPick(b: Board, level: number, N: number): [number, number] | null {
-  const moves = getMoves(b, 2, N);
+function cpuPick(b: Board, cpuP: number, level: number, N: number): [number, number] | null {
+  const moves = getMoves(b, cpuP, N);
   if (!moves.length) return null;
   if (level === 1) return moves[Math.floor(Math.random() * moves.length)];
   if (level === 2) {
     const wt = WT[N];
     return moves.reduce<{ m: [number, number]; s: number }>(
       (best, m) => {
-        const s = wt[m[0]][m[1]] + getFlips(b, 2, m[0], m[1], N).length;
+        const s = wt[m[0]][m[1]] + getFlips(b, cpuP, m[0], m[1], N).length;
         return s > best.s ? { m, s } : best;
       },
       { m: moves[0], s: -Infinity },
     ).m;
   }
-  const depth = N === 8 ? 3 : 5;
-  let best: [number, number] | null = null, bestVal = -Infinity;
+  const depth = N === 8 ? 3 : N === 4 ? 7 : 5;
+  const isMax = cpuP === 2;
+  let best: [number, number] | null = null, bestVal = isMax ? -Infinity : Infinity;
   for (const [r, c] of moves) {
-    const val = minimax(applyMove(b, 2, r, c, N), depth, -Infinity, Infinity, false, N);
-    if (val > bestVal) { bestVal = val; best = [r, c]; }
+    const val = minimax(applyMove(b, cpuP, r, c, N), depth, -Infinity, Infinity, !isMax, N);
+    if (isMax ? val > bestVal : val < bestVal) { bestVal = val; best = [r, c]; }
   }
   return best;
 }
@@ -209,8 +248,49 @@ function findMerges(b: Board, N: number): { r: number; c: number; size: number; 
 // ─── Layout ──────────────────────────────────────────────────────────────────
 
 const { width: SW } = Dimensions.get('window');
-const PHYS_BOARD = Math.min(360, SW - 24); // 物理的な盤面サイズ（固定）
+const PHYS_BOARD = Math.min(360, SW - 24);
 const BONUS_BG: Record<number, string> = { 2: '#fff3cc', 3: '#ffe0b2', 5: '#fce4ec' };
+
+function PickerRow<T>({
+  label, items, value, onChange, disabled,
+}: {
+  label: string;
+  items: { label: string; value: T }[];
+  value: T;
+  onChange: (v: T) => void;
+  disabled?: boolean;
+}) {
+  const idx = items.findIndex(i => i.value === value);
+  const prev = () => onChange(items[(idx - 1 + items.length) % items.length].value);
+  const next = () => onChange(items[(idx + 1) % items.length].value);
+  return (
+    <View style={pk.row}>
+      <Text style={[pk.label, disabled && pk.labelOff]}>{label}</Text>
+      <View style={[pk.ctrl, disabled && pk.ctrlOff]}>
+        <TouchableOpacity onPress={prev} disabled={disabled} style={pk.arrow}>
+          <Text style={[pk.arrowTxt, disabled && pk.arrowOff]}>◀</Text>
+        </TouchableOpacity>
+        <Text style={[pk.val, disabled && pk.valOff]}>{items[idx]?.label ?? ''}</Text>
+        <TouchableOpacity onPress={next} disabled={disabled} style={pk.arrow}>
+          <Text style={[pk.arrowTxt, disabled && pk.arrowOff]}>▶</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const pk = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
+  label: { fontSize: 14, color: '#444', flex: 1 },
+  labelOff: { color: '#bbb' },
+  ctrl: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ctrlOff: { opacity: 0.4 },
+  arrow: { padding: 4 },
+  arrowTxt: { fontSize: 13, color: '#888' },
+  arrowOff: { color: '#ccc' },
+  val: { fontSize: 14, fontWeight: 'bold', color: '#333', minWidth: 110, textAlign: 'center' },
+  valOff: { color: '#bbb' },
+});
 
 function getCellSize(N: number) {
   // overhead = border(2+2) + padding(1+1) + (N-1)gaps
@@ -224,10 +304,11 @@ export default function App() {
   useEffect(() => { Asset.loadAsync([IMG1, IMG2]).then(() => setReady(true)); }, []);
 
   // メニュー設定
-  const [vsMode, setVsMode] = useState<'two' | 'cpu'>('two');
-  const [difficulty, setDifficulty] = useState(2);
-  const [gridSize, setGridSize] = useState<6 | 8>(6);
-  const [bonusOn, setBonusOn] = useState(true);
+  const [vsMode, setVsMode] = useState<'two' | 'cpu'>('cpu');
+  const [difficulty, setDifficulty] = useState(1);
+  const [playerOrder, setPlayerOrder] = useState<'first' | 'second'>('first');
+  const [gridSize, setGridSize] = useState<4 | 6 | 8>(4);
+  const [gameMode, setGameMode] = useState<'normal' | 'bonus' | 'square'>('normal');
 
   // ゲーム状態
   const [inGame, setInGame] = useState(false);
@@ -237,55 +318,58 @@ export default function App() {
   const [cur, setCur] = useState(2);
   const [mode, setMode] = useState(2);
   const [level, setLevel] = useState(1);
+  const [scoringMode, setScoringMode] = useState<'normal' | 'bonus' | 'square'>('normal');
+  const [humanPlayer, setHumanPlayer] = useState<1 | 2>(1);
   const [over, setOver] = useState(false);
   const [thinking, setThinking] = useState(false);
-  const [lastCpu, setLastCpu] = useState<[number, number] | null>(null);
   const [skipMsg, setSkipMsg] = useState('');
   const [result, setResult] = useState('');
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gameActive = useRef(false); // ゲーム進行中フラグ（タイマー内の判定用）
-  const advRef = useRef<(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number) => void>();
+  const advRef = useRef<(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number, hp: number) => void>();
 
-  function advance(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number) {
+  function advance(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number, hp: number) {
     if (!gameActive.current) return;
     const next = 3 - moved;
+    const cpuP = 3 - hp;
     const nm = getMoves(b, next, n);
     const cm = getMoves(b, moved, n);
     if (!nm.length && !cm.length) {
       gameActive.current = false;
       if (timer.current) clearTimeout(timer.current);
-      const [p1, p2] = calcScore(b, bmap, n);
-      setBoard(b); setOver(true); setThinking(false);
+      const [p1, p2] = getScore(b, bmap, n, scoringMode);
+      const humanWins = hp === 1 ? p1 > p2 : p2 > p1;
+      setBoard(b); setOver(true); setThinking(false); setSkipMsg('');
       setResult(
         p1 === p2 ? 'ひきわけ！'
-          : md === 1 ? (p1 > p2 ? 'あなたのかち！' : 'CPUのかち！')
+          : md === 1 ? (humanWins ? 'かち！' : 'まけ')
           : (p1 > p2 ? 'ぴんくのぞうのかち！' : 'あおのぞうのかち！')
       );
       return;
     }
     if (!nm.length) {
-      const name = next === 1 ? 'ぴんくのぞう' : 'あおのぞう';
+      const movedName = moved === 1 ? 'ぴんくのぞう' : 'あおのぞう';
       setBoard(b);
-      setSkipMsg(`${name}はおけるばしょがないのですきっぷ`);
-      if (md === 1 && moved === 2) {
+      setSkipMsg(`おけるばしょがないよ！\n${movedName}のばんです`);
+      if (md === 1 && moved !== hp) {
         setThinking(true);
         timer.current = setTimeout(() => {
           if (!gameActive.current) return;
-          const m = cpuPick(b, lv, n);
-          if (m) { const nb = applyMove(b, 2, m[0], m[1], n); setLastCpu(m); setThinking(false); advRef.current?.(nb, 2, md, lv, bmap, n); }
-        }, 900);
+          const m = cpuPick(b, cpuP, lv, n);
+          if (m) { const nb = applyMove(b, cpuP, m[0], m[1], n); setThinking(false); advRef.current?.(nb, cpuP, md, lv, bmap, n, hp); }
+        }, 2000);
       }
       return;
     }
     setBoard(b); setCur(next); setSkipMsg('');
-    if (md === 1 && next === 2) {
+    if (md === 1 && next !== hp) {
       setThinking(true);
       timer.current = setTimeout(() => {
         if (!gameActive.current) return;
-        const m = cpuPick(b, lv, n);
-        if (m) { const nb = applyMove(b, 2, m[0], m[1], n); setLastCpu(m); setThinking(false); advRef.current?.(nb, 2, md, lv, bmap, n); }
-      }, 700);
+        const m = cpuPick(b, cpuP, lv, n);
+        if (m) { const nb = applyMove(b, cpuP, m[0], m[1], n); setThinking(false); advRef.current?.(nb, cpuP, md, lv, bmap, n, hp); }
+      }, 1200);
     }
   }
   advRef.current = advance;
@@ -296,29 +380,42 @@ export default function App() {
     const lv = difficulty;
     const n = gridSize;
     const b = newBoard(n);
-    const bmap = bonusOn ? newBonus(n) : new Map<string, number>();
+    const bmap = gameMode === 'bonus' ? newBonus(n) : new Map<string, number>();
+    const hp: 1 | 2 = md === 1 ? (playerOrder === 'first' ? 2 : 1) : 1;
+    const cpuP = 3 - hp;
     setBoard(b); setBonus(bmap); setN(n);
-    setMode(md); setLevel(lv);
+    setMode(md); setLevel(lv); setScoringMode(gameMode); setHumanPlayer(hp);
     setCur(2); setOver(false); setThinking(false);
-    setLastCpu(null); setSkipMsg(''); setResult('');
+    setSkipMsg(''); setResult('');
     gameActive.current = true;
     setInGame(true);
-    if (md === 1) {
+    if (md === 1 && cpuP === 2) {
       setThinking(true);
       timer.current = setTimeout(() => {
-        const m = cpuPick(b, lv, n);
-        if (m) { const nb = applyMove(b, 2, m[0], m[1], n); setLastCpu(m); setThinking(false); advRef.current?.(nb, 2, md, lv, bmap, n); }
+        const m = cpuPick(b, cpuP, lv, n);
+        if (m) { const nb = applyMove(b, cpuP, m[0], m[1], n); setThinking(false); advRef.current?.(nb, cpuP, md, lv, bmap, n, hp); }
       }, 800);
     }
   }
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+
+  function openMenu() { setMenuOpen(true); setShowHelp(false); }
+  function closeMenu() { setMenuOpen(false); setShowHelp(false); }
+  function goToTop() {
+    closeMenu();
+    if (timer.current) clearTimeout(timer.current);
+    gameActive.current = false;
+    setInGame(false);
+  }
+
   function onPress(r: number, c: number) {
     if (over || thinking) return;
-    if (mode === 1 && cur === 2) return;
+    if (mode === 1 && cur !== humanPlayer) return;
     if (!getFlips(board, cur, r, c, N).length) return;
     const nb = applyMove(board, cur, r, c, N);
-    if (cur !== 2) setLastCpu(null);
-    advance(nb, cur, mode, level, bonus, N);
+    advance(nb, cur, mode, level, bonus, N, humanPlayer);
   }
 
   if (!ready) return <View style={s.overlay} />;
@@ -331,45 +428,40 @@ export default function App() {
         <StatusBar style="dark" />
         <ScrollView contentContainerStyle={s.menuScroll}>
           <View style={s.box}>
-            <Text style={s.boxTitle}>🐘 ぞうさんのおせろ</Text>
+            <Text style={s.boxTitle}>ぞうさんのおせろ</Text>
 
-            <Text style={s.sectionLabel}>たいせんほうほう</Text>
-            <View style={s.btnRow}>
-              {(['two', 'cpu'] as const).map(v => (
-                <TouchableOpacity key={v} style={[s.selBtn, vsMode === v && s.selBtnOn]} onPress={() => setVsMode(v)}>
-                  <Text style={[s.selTxt, vsMode === v && s.selTxtOn]}>{v === 'two' ? 'ふたり' : 'CPU'}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={[s.sectionLabel, !isCpu && s.labelDisabled]}>なんいど</Text>
-            <View style={s.btnRow}>
-              {([['かんたん', 1], ['ふつう', 2], ['むずかしい', 3]] as const).map(([label, v]) => (
-                <TouchableOpacity key={v}
-                  style={[s.selBtn, difficulty === v && isCpu && s.selBtnOn, !isCpu && s.selBtnDisabled]}
-                  onPress={() => isCpu && setDifficulty(v)} activeOpacity={isCpu ? 0.7 : 1}>
-                  <Text style={[s.selTxt, difficulty === v && isCpu && s.selTxtOn, !isCpu && s.selTxtDisabled]}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={s.sectionLabel}>ますのかず</Text>
-            <View style={s.btnRow}>
-              {([['ちいさい（6×6）', 6], ['おおきい（8×8）', 8]] as const).map(([label, v]) => (
-                <TouchableOpacity key={v} style={[s.selBtn, gridSize === v && s.selBtnOn]} onPress={() => setGridSize(v)}>
-                  <Text style={[s.selTxt, gridSize === v && s.selTxtOn]}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={s.sectionLabel}>ばいりつます</Text>
-            <View style={s.btnRow}>
-              {([['なし', false], ['あり', true]] as const).map(([label, v]) => (
-                <TouchableOpacity key={String(v)} style={[s.selBtn, bonusOn === v && s.selBtnOn]} onPress={() => setBonusOn(v)}>
-                  <Text style={[s.selTxt, bonusOn === v && s.selTxtOn]}>{label}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            <PickerRow
+              label="たいせんほうほう"
+              items={[{ label: 'ひとり', value: 'cpu' }, { label: 'ふたり', value: 'two' }]}
+              value={vsMode}
+              onChange={v => setVsMode(v as 'two' | 'cpu')}
+            />
+            <PickerRow
+              label="じゅんばん"
+              items={[{ label: 'さき', value: 'first' }, { label: 'あと', value: 'second' }]}
+              value={playerOrder}
+              onChange={v => setPlayerOrder(v as 'first' | 'second')}
+              disabled={!isCpu}
+            />
+            <PickerRow
+              label="なんいど"
+              items={[{ label: 'かんたん', value: 1 }, { label: 'ふつう', value: 2 }, { label: 'むずかしい', value: 3 }]}
+              value={difficulty}
+              onChange={v => setDifficulty(v as number)}
+              disabled={!isCpu}
+            />
+            <PickerRow
+              label="ますのかず"
+              items={[{ label: '4×4', value: 4 }, { label: '6×6', value: 6 }, { label: '8×8', value: 8 }]}
+              value={gridSize}
+              onChange={v => setGridSize(v as 4 | 6 | 8)}
+            />
+            <PickerRow
+              label="もーど"
+              items={[{ label: 'のーまる', value: 'normal' }, { label: 'とったらふえる', value: 'bonus' }, { label: 'おおきいとつよい', value: 'square' }]}
+              value={gameMode}
+              onChange={v => setGameMode(v as 'normal' | 'bonus' | 'square')}
+            />
 
             <TouchableOpacity style={s.startBtn} onPress={startGame}>
               <Text style={s.startTxt}>はじめる</Text>
@@ -384,8 +476,8 @@ export default function App() {
   const CSIZE = getCellSize(N);
   const CELL_STEP = CSIZE + 1;
   const vms = over ? [] : getMoves(board, cur, N).map(([r, c]) => `${r},${c}`);
-  const [p1, p2] = calcScore(board, bonus, N);
-  const merges = findMerges(board, N);
+  const [p1, p2] = getScore(board, bonus, N, scoringMode);
+  const merges = scoringMode === 'square' ? findMerges(board, N) : [];
   const mergedCells = new Set(merges.flatMap(({ r, c, size }) => {
     const cells: string[] = [];
     for (let dr = 0; dr < size; dr++)
@@ -394,20 +486,25 @@ export default function App() {
     return cells;
   }));
   const turnLabel = over ? ''
-    : mode === 1 ? (cur === 2 ? 'CPUのばん' : 'あなたのばん')
+    : mode === 1 ? (cur !== humanPlayer ? 'あいてのばん' : 'あなたのばん')
     : (cur === 1 ? 'ぴんくのぞうのばん' : 'あおのぞうのばん');
-  const piImgSize = N === 6 ? 52 : 40;
+  const piImgSize = N === 8 ? 44 : 56;
 
   return (
     <SafeAreaView style={s.screen}>
       <StatusBar style="dark" />
+
+      <View style={[{ width: PHYS_BOARD }, s.menuRow]}>
+        <TouchableOpacity style={s.menuBtn} onPress={openMenu} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <Text style={s.menuBtnTxt}>≡</Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={[s.scorebar, { width: PHYS_BOARD }]}>
         <View style={[s.pinfo, cur === 1 && !over && s.piActive]}>
           <Image source={IMAGES[0]} style={{ width: piImgSize, height: piImgSize, resizeMode: 'contain' }} />
           <Text style={s.piScore}>{p1}</Text>
         </View>
-        <Text style={s.turnLbl}>{turnLabel}</Text>
         <View style={[s.pinfo, cur === 2 && !over && s.piActive]}>
           <Text style={s.piScore}>{p2}</Text>
           <Image source={IMAGES[1]} style={[{ width: piImgSize, height: piImgSize, resizeMode: 'contain' }, s.flipH]} />
@@ -420,8 +517,7 @@ export default function App() {
             {Array.from({ length: N }, (_, c) => {
               const key = `${r},${c}`;
               const bv = bonus.get(key);
-              const isLastCpu = lastCpu?.[0] === r && lastCpu?.[1] === c;
-              const bg = isLastCpu ? '#fff3cc' : bv ? (BONUS_BG[bv] ?? '#fff') : '#fff';
+              const bg = bv ? (BONUS_BG[bv] ?? '#fff') : '#fff';
               const piece = board[r][c];
               const isHint = !over && vms.includes(key) && piece === 0;
               const inMerge = mergedCells.has(key);
@@ -432,7 +528,7 @@ export default function App() {
                   {piece === 1 && !inMerge && <Image source={IMAGES[0]} style={{ width: CSIZE * 0.88, height: CSIZE * 0.88, resizeMode: 'contain' }} />}
                   {piece === 2 && !inMerge && <Image source={IMAGES[1]} style={[{ width: CSIZE * 0.88, height: CSIZE * 0.88, resizeMode: 'contain' }, s.flipH]} />}
                   {isHint && <View style={s.hint} />}
-                  {!!bv && <Text style={[s.badge, N === 8 && { fontSize: 9 }]}>×{bv}</Text>}
+                  {!!bv && <Text style={[s.badge, N === 8 && { fontSize: 9 }]}>{bv}ばい</Text>}
                 </TouchableOpacity>
               );
             })}
@@ -450,11 +546,7 @@ export default function App() {
         })}
       </View>
 
-      <Text style={s.msg}>{skipMsg}</Text>
-
-      <TouchableOpacity onPress={() => { if (timer.current) clearTimeout(timer.current); gameActive.current = false; setInGame(false); }}>
-        <Text style={s.backLink}>← メニューにもどる</Text>
-      </TouchableOpacity>
+      <Text style={s.msg}>{skipMsg || (!over ? turnLabel : '')}</Text>
 
       {over && (
         <View style={[s.resultPanel, { width: PHYS_BOARD }]}>
@@ -466,9 +558,43 @@ export default function App() {
             <Text style={s.resNum}>{p2}</Text>
             <Image source={IMAGES[1]} style={[s.resImg, s.flipH]} />
           </View>
-          <TouchableOpacity style={s.btn} onPress={() => { if (timer.current) clearTimeout(timer.current); gameActive.current = false; setInGame(false); }}>
-            <Text style={s.btnTxt}>もどる</Text>
-          </TouchableOpacity>
+          <View style={s.resultBtns}>
+            <TouchableOpacity style={s.btn} onPress={startGame}>
+              <Text style={s.btnTxt}>もういちど</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.btn} onPress={() => { if (timer.current) clearTimeout(timer.current); gameActive.current = false; setInGame(false); }}>
+              <Text style={s.btnTxt}>とっぷへもどる</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {menuOpen && (
+        <View style={s.dlgOverlay}>
+          <View style={s.dlgBox}>
+            <TouchableOpacity style={s.dlgClose} onPress={closeMenu}>
+              <Text style={s.dlgCloseTxt}>×</Text>
+            </TouchableOpacity>
+            {showHelp ? (
+              <>
+                <Text style={s.dlgTitle}>へるぷ</Text>
+                <Text style={s.dlgBody}>{'【あそびかた】\nこうごにぞうをおきます\nあいてのぞうをはさむとじぶんのぞうになります\nおけるばしょがないときはすきっぷします\nどちらもおけなくなったらゲームしゅうりょうです\nとくてんのおおいほうがかちです'
+                  + (scoringMode === 'bonus' ? '\n\n【とったらふえる】\nいろのついたますをとるととくてんがふえます\n2ばい、3ばい、5ばいのますがあります' : '')
+                  + (scoringMode === 'square' ? '\n\n【おおきいとつよい】\nおなじいろで正方形をつくると\nおおきいぞうになってとくてんがふえます\n' + (SQUARE_ROWS[N] ?? SQUARE_ROWS[6]).join('\n') : '')}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={s.dlgTitle}>メニュー</Text>
+                <TouchableOpacity style={s.dlgBtn} onPress={() => setShowHelp(true)}>
+                  <Text style={s.dlgBtnTxt}>へるぷ</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[s.dlgBtn, s.dlgBtnDanger]} onPress={goToTop}>
+                  <Text style={s.dlgBtnTxt}>とっぷへもどる</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
         </View>
       )}
     </SafeAreaView>
@@ -482,24 +608,18 @@ const s = StyleSheet.create({
   menuScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   box: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: Math.min(340, SW - 32), gap: 6 },
   boxTitle: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 8 },
-  sectionLabel: { fontSize: 13, color: '#555', marginTop: 10 },
-  labelDisabled: { color: '#bbb' },
-  btnRow: { flexDirection: 'row', gap: 8 },
-  selBtn: { flex: 1, paddingVertical: 10, borderRadius: 10, borderWidth: 1.5, borderColor: '#ddd', backgroundColor: '#fff', alignItems: 'center' },
-  selBtnOn: { backgroundColor: '#333', borderColor: '#333' },
-  selBtnDisabled: { backgroundColor: '#f5f5f5', borderColor: '#eee' },
-  selTxt: { fontSize: 13, color: '#333', textAlign: 'center' },
-  selTxtOn: { color: '#fff' },
-  selTxtDisabled: { color: '#bbb' },
+  modeDesc: { fontSize: 12, color: '#888', marginTop: 4, lineHeight: 18 },
+  squareDescBox: { marginTop: 6, alignItems: 'center', gap: 2 },
+  squareDesc: { fontSize: 12, color: '#888', textAlign: 'center' },
   startBtn: { marginTop: 16, backgroundColor: '#333', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  startTxt: { fontSize: 17, color: '#fff', fontWeight: 'bold' },
+  startTxt: { fontSize: 17, color: '#fff' },
 
   screen: { flex: 1, backgroundColor: '#f5f5f0', alignItems: 'center', paddingTop: 8 },
+  menuRow: { alignItems: 'flex-end', marginBottom: 4, paddingRight: 12 },
   scorebar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  pinfo: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, paddingHorizontal: 8, borderRadius: 10, borderWidth: 2, borderColor: 'transparent' },
-  piActive: { borderColor: '#f0a500', backgroundColor: '#fffbee' },
-  piScore: { fontSize: 20, fontWeight: 'bold' },
-  turnLbl: { fontSize: 13, color: '#777', textAlign: 'center', flex: 1 },
+  pinfo: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, paddingHorizontal: 8 },
+  piActive: {},
+  piScore: { fontSize: 26, fontWeight: 'bold' },
   flipH: { transform: [{ scaleX: -1 }] },
 
   board: { backgroundColor: '#ccc', borderWidth: 2, borderColor: '#bbb', borderRadius: 6, padding: 1, gap: 1 },
@@ -508,14 +628,25 @@ const s = StyleSheet.create({
   hint: { width: '32%', height: '32%', borderRadius: 100, backgroundColor: 'rgba(0,0,0,0.15)' },
   badge: { position: 'absolute', bottom: 1, right: 2, fontSize: 11, fontWeight: 'bold', color: '#d4700a' },
 
-  msg: { fontSize: 14, color: '#666', minHeight: 20, textAlign: 'center', marginTop: 8 },
-  backLink: { marginTop: 6, fontSize: 14, color: '#aaa', textAlign: 'center' },
+  msg: { fontSize: 17, fontWeight: 'bold', color: '#444', minHeight: 44, textAlign: 'center', marginTop: 8, lineHeight: 24 },
+  menuBtn: { paddingVertical: 8, paddingHorizontal: 16, backgroundColor: '#333', borderRadius: 12, borderWidth: 1, borderColor: '#333' },
+  menuBtnTxt: { fontSize: 22, color: '#fff' },
+  dlgOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
+  dlgBox: { backgroundColor: '#fff', borderRadius: 20, padding: 28, width: Math.min(300, SW - 48), gap: 12 },
+  dlgClose: { position: 'absolute', top: 14, right: 14, width: 32, height: 32, borderRadius: 16, borderWidth: 1.5, borderColor: '#bbb', alignItems: 'center', justifyContent: 'center' },
+  dlgCloseTxt: { fontSize: 16, color: '#888', lineHeight: 20 },
+  dlgTitle: { fontSize: 18, fontWeight: 'bold', textAlign: 'center', marginBottom: 4, marginTop: 8 },
+  dlgBody: { fontSize: 14, color: '#555', lineHeight: 24 },
+  dlgBtn: { backgroundColor: '#333', borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  dlgBtnDanger: { backgroundColor: '#333' },
+  dlgBtnTxt: { fontSize: 16, color: '#fff' },
   resultPanel: { backgroundColor: '#fff', borderRadius: 16, padding: 18, paddingHorizontal: 24, alignItems: 'center', marginTop: 12, gap: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 6, elevation: 3 },
   resultTitle: { fontSize: 20, fontWeight: 'bold' },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   resImg: { width: 40, height: 40, resizeMode: 'contain' },
   resNum: { fontSize: 28, fontWeight: 'bold' },
   resSep: { fontSize: 20, color: '#aaa' },
-  btn: { paddingVertical: 11, paddingHorizontal: 30, backgroundColor: '#555', borderRadius: 10 },
+  resultBtns: { flexDirection: 'row', gap: 8 },
+  btn: { flex: 1, paddingVertical: 11, paddingHorizontal: 12, backgroundColor: '#333', borderRadius: 12, alignItems: 'center' },
   btnTxt: { fontSize: 16, color: '#fff' },
 });
