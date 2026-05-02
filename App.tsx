@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Animated } from 'react-native';
 import { Asset } from 'expo-asset';
+import * as SplashScreen from 'expo-splash-screen';
 import {
   ActivityIndicator,
   Alert,
@@ -18,9 +20,14 @@ import MobileAds, { BannerAd, BannerAdSize, InterstitialAd, AdEventType } from '
 import { initConnection, fetchProducts, requestPurchase, purchaseUpdatedListener, finishTransaction, getAvailablePurchases } from 'react-native-iap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ duration: 0 });
+
 const IMG1 = require('./assets/elephant1.png');
 const IMG2 = require('./assets/elephant2.png');
+const IMG1_SPLASH = require('./assets/elephant1_splash.png');
 const IMAGES = [IMG1, IMG2];
+
 
 const BANNER_ID = 'ca-app-pub-6677500513644811/8915839743';
 const INTERSTITIAL_ID = 'ca-app-pub-6677500513644811/1508123014';
@@ -311,9 +318,29 @@ function getCellSize(N: number) {
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
+const T0 = Date.now();
+const ts = () => `+${Date.now() - T0}ms`;
+
 export default function App() {
-  const [ready, setReady] = useState(false);
-  useEffect(() => { Asset.loadAsync([IMG1, IMG2]).then(() => setReady(true)); }, []);
+  console.log(`[SPLASH] App render ${ts()}`);
+  const [showSplash, setShowSplash] = useState(true);
+  const splashOpacity = useRef(new Animated.Value(1)).current;
+  const splashStarted = useRef(false);
+
+  const handleSplashLoad = () => {
+    console.log(`[SPLASH] image loaded ${ts()}`);
+    SplashScreen.hideAsync();
+    if (!splashStarted.current) {
+      splashStarted.current = true;
+      setTimeout(() => {
+        Animated.timing(splashOpacity, {
+          toValue: 0,
+          duration: 1500,
+          useNativeDriver: false,
+        }).start(() => setShowSplash(false));
+      }, 2000);
+    }
+  };
 
   // メニュー設定
   const [vsMode, setVsMode] = useState<'two' | 'cpu'>('cpu');
@@ -342,25 +369,35 @@ export default function App() {
   const [adFree, setAdFree] = useState(false);
   const [iapPrice, setIapPrice] = useState('250円');
   const [purchasing, setPurchasing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const interstitialRef = useRef<InterstitialAd | null>(null);
   const interstitialLoaded = useRef(false);
 
   useEffect(() => {
-    AsyncStorage.getItem(AD_FREE_KEY).then(v => { if (v === 'true') setAdFree(true); });
+    AsyncStorage.getItem(AD_FREE_KEY).then(v => {
+      console.log(`[SPLASH] AsyncStorage done ${ts()} val=${v}`);
+      if (v === 'true') setAdFree(true);
+    });
 
-    MobileAds().initialize().then(() => loadInterstitial());
+    MobileAds().initialize().then(() => {
+      console.log(`[SPLASH] MobileAds init done ${ts()}`);
+      loadInterstitial();
+    });
 
     initConnection().then(async () => {
+      console.log(`[SPLASH] initConnection done ${ts()}`);
       try {
         const prods = await fetchProducts({ skus: [REMOVE_ADS_SKU] });
+        console.log(`[SPLASH] fetchProducts done ${ts()}`);
         if (prods && prods.length) setIapPrice((prods[0] as any).localizedPrice ?? '250円');
         const purchases = await getAvailablePurchases();
+        console.log(`[SPLASH] getAvailablePurchases done ${ts()}`);
         if (purchases.some(p => p.productId === REMOVE_ADS_SKU)) {
           await AsyncStorage.setItem(AD_FREE_KEY, 'true');
           setAdFree(true);
         }
-      } catch {}
-    }).catch(() => {});
+      } catch (e) { console.log(`[SPLASH] IAP error ${ts()} ${e}`); }
+    }).catch((e) => { console.log(`[SPLASH] initConnection error ${ts()} ${e}`); });
 
     const sub = purchaseUpdatedListener(async (purchase) => {
       if (purchase.transactionId) {
@@ -397,6 +434,20 @@ export default function App() {
       await requestPurchase({ request: { google: { skus: [REMOVE_ADS_SKU] } }, type: 'in-app' });
     } catch {
       setPurchasing(false);
+    }
+  }
+
+  async function restorePurchases() {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const purchases = await getAvailablePurchases();
+      if (purchases.some(p => p.productId === REMOVE_ADS_SKU)) {
+        await AsyncStorage.setItem(AD_FREE_KEY, 'true');
+        setAdFree(true);
+      }
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -475,7 +526,9 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [confirmQuit, setConfirmQuit] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [topHelpOpen, setTopHelpOpen] = useState(false);
 
   function openMenu() { setMenuOpen(true); setShowHelp(false); }
   function closeMenu() { setMenuOpen(false); setShowHelp(false); }
@@ -494,8 +547,6 @@ export default function App() {
     advance(nb, cur, mode, level, bonus, N, humanPlayer);
   }
 
-  if (!ready) return <SafeAreaProvider><View style={s.overlay} /></SafeAreaProvider>;
-
   // ── メニュー ──
   if (!inGame) {
     const isCpu = vsMode === 'cpu';
@@ -504,9 +555,9 @@ export default function App() {
       <SafeAreaView style={s.overlay}>
         <StatusBar style="dark" />
         <ScrollView contentContainerStyle={s.menuScroll}>
-          <View style={s.box}>
-            <Text style={s.boxTitle}>ぞうさんのおせろ</Text>
+          <Text style={s.menuTitle}>ぞうさんのおせろ</Text>
 
+          <View style={s.box}>
             <PickerRow
               label="たいせんほうほう"
               items={[{ label: 'ひとり', value: 'cpu' }, { label: 'ふたり', value: 'two' }]}
@@ -539,15 +590,17 @@ export default function App() {
               value={gameMode}
               onChange={v => setGameMode(v as 'normal' | 'bonus' | 'square')}
             />
-
             <TouchableOpacity style={s.startBtn} onPress={startGame}>
               <Text style={s.startTxt}>はじめる</Text>
             </TouchableOpacity>
+          </View>
 
+          <View style={s.box}>
             <TouchableOpacity style={s.settingsBtn} onPress={() => setSettingsOpen(true)}>
               <Text style={s.settingsTxt}>せってい</Text>
             </TouchableOpacity>
           </View>
+
         </ScrollView>
 
         {settingsOpen && (
@@ -557,21 +610,53 @@ export default function App() {
                 <Text style={s.dlgCloseTxt}>×</Text>
               </TouchableOpacity>
               <Text style={s.dlgTitle}>せってい</Text>
-              {!adFree && (
-                <TouchableOpacity style={s.dlgBtn} onPress={() => { setSettingsOpen(false); purchaseAdFree(); }} disabled={purchasing}>
-                  {purchasing
-                    ? <ActivityIndicator color="#fff" />
-                    : <Text style={s.dlgBtnTxt}>こうこくをけす（{iapPrice}）</Text>
-                  }
-                </TouchableOpacity>
+              <TouchableOpacity style={s.dlgBtn} onPress={() => { setSettingsOpen(false); setTopHelpOpen(true); }}>
+                <Text style={s.dlgBtnTxt}>へるぷ</Text>
+              </TouchableOpacity>
+              {adFree ? (
+                <View style={s.dlgAdfreeLabel}>
+                  <Text style={s.dlgAdfreeText}>こうこくかいじょずみ</Text>
+                </View>
+              ) : (
+                <>
+                  <TouchableOpacity style={[s.dlgBtn, (purchasing || restoring) && s.dlgBtnOff]} onPress={() => { setSettingsOpen(false); purchaseAdFree(); }} disabled={purchasing || restoring}>
+                    {purchasing
+                      ? <ActivityIndicator color="#fff" />
+                      : <Text style={s.dlgBtnTxt}>こうこくをけす（{iapPrice}）</Text>
+                    }
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.dlgBtn, (purchasing || restoring) && s.dlgBtnOff]} onPress={() => { setSettingsOpen(false); restorePurchases(); }} disabled={purchasing || restoring}>
+                    {restoring
+                      ? <ActivityIndicator color="#fff" />
+                      : <Text style={s.dlgBtnTxt}>こうにゅうをふくげんする</Text>
+                    }
+                  </TouchableOpacity>
+                </>
               )}
               <TouchableOpacity style={s.dlgBtn} onPress={() => { setSettingsOpen(false); Linking.openURL(PRIVACY_POLICY_URL); }}>
-                <Text style={s.dlgBtnTxt}>プライバシーポリシー</Text>
+                <Text style={s.dlgBtnTxt}>ぷらいばしーぽりしー</Text>
               </TouchableOpacity>
             </View>
           </View>
         )}
+
+        {topHelpOpen && (
+          <View style={s.dlgOverlay}>
+            <View style={s.dlgBox}>
+              <TouchableOpacity style={s.dlgClose} onPress={() => setTopHelpOpen(false)}>
+                <Text style={s.dlgCloseTxt}>×</Text>
+              </TouchableOpacity>
+              <Text style={s.dlgTitle}>へるぷ</Text>
+              <Text style={s.dlgBody}>{'【あそびかた】\nこうごにぞうをおきます\nあいてのぞうをはさむとじぶんのぞうになります\nおけるばしょがないときはすきっぷします\nどちらもおけなくなったらげーむしゅうりょうです\nとくてんのおおいほうがかちです\n\n【のーまる】\nふつうのおせろです\n\n【とったらふえる】\nいろのついたますをとるととくてんがふえます\n2ばい、3ばい、5ばいのますがあります\n\n【おおきいとつよい】\nおなじいろで正方形をつくると\nおおきいぞうになってとくてんがふえます'}</Text>
+            </View>
+          </View>
+        )}
       </SafeAreaView>
+      {showSplash && (
+        <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center', opacity: splashOpacity }]}>
+          <Image source={IMG1_SPLASH} style={{ width: 280, height: 153, resizeMode: 'contain' }} fadeDuration={0} onLoad={handleSplashLoad} onError={(e) => console.log(`[SPLASH] image error ${ts()}`, e.nativeEvent)} />
+        </Animated.View>
+      )}
       </SafeAreaProvider>
 
     );
@@ -681,7 +766,7 @@ export default function App() {
         <View style={[s.resultPanel, { width: BOARD_W }]}>
           {resultPlayer ? (
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Image source={IMAGES[resultPlayer - 1]} style={[s.turnIcon, resultPlayer === 2 && s.flipH]} />
+              <Image source={IMAGES[resultPlayer - 1]} style={[s.resImg, resultPlayer === 2 && s.flipH]} />
               <Text style={s.resultTitle}>{result}</Text>
             </View>
           ) : (
@@ -714,29 +799,55 @@ export default function App() {
             {showHelp ? (
               <>
                 <Text style={s.dlgTitle}>へるぷ</Text>
-                <Text style={s.dlgBody}>{'【あそびかた】\nこうごにぞうをおきます\nあいてのぞうをはさむとじぶんのぞうになります\nおけるばしょがないときはすきっぷします\nどちらもおけなくなったらゲームしゅうりょうです\nとくてんのおおいほうがかちです'
+                <Text style={s.dlgBody}>{'【あそびかた】\nこうごにぞうをおきます\nあいてのぞうをはさむとじぶんのぞうになります\nおけるばしょがないときはすきっぷします\nどちらもおけなくなったらげーむしゅうりょうです\nとくてんのおおいほうがかちです'
                   + (scoringMode === 'bonus' ? '\n\n【とったらふえる】\nいろのついたますをとるととくてんがふえます\n2ばい、3ばい、5ばいのますがあります' : '')
                   + (scoringMode === 'square' ? '\n\n【おおきいとつよい】\nおなじいろで正方形をつくると\nおおきいぞうになってとくてんがふえます\n' + (SQUARE_ROWS[N] ?? SQUARE_ROWS[6]).join('\n') : '')}
                 </Text>
               </>
             ) : (
               <>
-                <Text style={s.dlgTitle}>メニュー</Text>
+                <Text style={s.dlgTitle}>めにゅー</Text>
                 <TouchableOpacity style={s.dlgBtn} onPress={() => setShowHelp(true)}>
                   <Text style={s.dlgBtnTxt}>へるぷ</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[s.dlgBtn, s.dlgBtnDanger]} onPress={goToTop}>
-                  <Text style={s.dlgBtnTxt}>とっぷへもどる</Text>
-                </TouchableOpacity>
+                {over ? (
+                  <TouchableOpacity style={s.dlgBtn} onPress={goToTop}>
+                    <Text style={s.dlgBtnTxt}>とっぷへもどる</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity style={s.dlgBtn} onPress={() => { closeMenu(); setConfirmQuit(true); }}>
+                    <Text style={s.dlgBtnTxt}>とっぷへもどる</Text>
+                  </TouchableOpacity>
+                )}
               </>
             )}
           </View>
         </View>
       )}
-      {!adFree && (
-        <BannerAd unitId={BANNER_ID} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} />
+      {confirmQuit && (
+        <View style={s.dlgOverlay}>
+          <View style={s.dlgBox}>
+            <TouchableOpacity style={s.dlgClose} onPress={() => setConfirmQuit(false)}>
+              <Text style={s.dlgCloseTxt}>×</Text>
+            </TouchableOpacity>
+            <Text style={s.dlgTitle}>やめますか？</Text>
+            <TouchableOpacity style={s.dlgBtn} onPress={() => { setConfirmQuit(false); goToTop(); }}>
+              <Text style={s.dlgBtnTxt}>やめる</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       )}
+      <View style={{ minHeight: adFree ? 0 : 60 }}>
+        {!adFree && (
+          <BannerAd unitId={BANNER_ID} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} />
+        )}
+      </View>
     </SafeAreaView>
+    {showSplash && (
+      <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center', opacity: splashOpacity }]}>
+        <Image source={IMG1} style={{ width: 280, height: 153, resizeMode: 'contain' }} />
+      </Animated.View>
+    )}
     </SafeAreaProvider>
   );
 }
@@ -746,14 +857,15 @@ export default function App() {
 const s = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center' },
   menuScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
-  box: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: Math.min(340, SW - 32), gap: 6 },
+  menuTitle: { fontSize: 24, fontWeight: 'bold', textAlign: 'center', marginBottom: 16 },
+  box: { backgroundColor: '#fff', borderRadius: 20, padding: 24, width: Math.min(340, SW - 32), gap: 6, marginBottom: 12 },
   boxTitle: { fontSize: 22, fontWeight: 'bold', textAlign: 'center', marginBottom: 8 },
   modeDesc: { fontSize: 12, color: '#888', marginTop: 4, lineHeight: 18 },
   squareDescBox: { marginTop: 6, alignItems: 'center', gap: 2 },
   squareDesc: { fontSize: 12, color: '#888', textAlign: 'center' },
   startBtn: { marginTop: 16, backgroundColor: '#333', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   startTxt: { fontSize: 17, color: '#fff' },
-  settingsBtn: { marginTop: 32, backgroundColor: '#333', borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  settingsBtn: { backgroundColor: '#333', borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
   settingsTxt: { fontSize: 16, color: '#fff' },
 
   screen: { flex: 1, backgroundColor: '#f5f5f0', alignItems: 'center', paddingTop: 8 },
@@ -764,15 +876,15 @@ const s = StyleSheet.create({
   piScore: { fontSize: 26, fontWeight: 'bold' },
   flipH: { transform: [{ scaleX: -1 }] },
 
-  board: { backgroundColor: '#ccc', borderWidth: 2, borderColor: '#bbb', borderRadius: 6, padding: 1, gap: 1 },
+  board: { backgroundColor: '#1b5e20', borderWidth: 2, borderColor: '#145214', borderRadius: 6, padding: 1, gap: 1 },
   boardRow: { flexDirection: 'row', gap: 1 },
-  cell: { backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  cell: { backgroundColor: '#388e3c', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   hint: { width: '32%', height: '32%', borderRadius: 100, backgroundColor: 'rgba(0,0,0,0.15)' },
   badge: { position: 'absolute', bottom: 1, right: 2, fontSize: 11, fontWeight: 'bold', color: '#d4700a' },
 
-  msg: { fontSize: 17, fontWeight: 'bold', color: '#444', textAlign: 'center', lineHeight: 24 },
-  msgRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 8 },
-  turnIcon: { width: 36, height: 36, resizeMode: 'contain', marginRight: 6 },
+  msg: { fontSize: 22, fontWeight: 'bold', color: '#444', textAlign: 'center', lineHeight: 30 },
+  msgRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 52, marginTop: 8 },
+  turnIcon: { width: 48, height: 48, resizeMode: 'contain', marginRight: 8 },
   menuBtn: { paddingVertical: 8, paddingHorizontal: 16, backgroundColor: '#333', borderRadius: 12, borderWidth: 1, borderColor: '#333' },
   menuBtnTxt: { fontSize: 22, color: '#fff' },
   dlgOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
@@ -783,13 +895,17 @@ const s = StyleSheet.create({
   dlgBody: { fontSize: 14, color: '#555', lineHeight: 24 },
   dlgBtn: { backgroundColor: '#333', borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
   dlgBtnDanger: { backgroundColor: '#333' },
+  dlgBtnOff: { backgroundColor: '#aaa' },
   dlgBtnTxt: { fontSize: 16, color: '#fff' },
+
+  dlgAdfreeLabel: { borderRadius: 12, paddingVertical: 13, alignItems: 'center', backgroundColor: '#f5f5f0' },
+  dlgAdfreeText: { fontSize: 16, color: '#2e7d32', fontWeight: 'bold' },
   resultPanel: { backgroundColor: '#fff', borderRadius: 16, padding: 18, paddingHorizontal: 24, alignItems: 'center', marginTop: 12, gap: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 6, elevation: 3 },
-  resultTitle: { fontSize: 20, fontWeight: 'bold' },
-  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  resImg: { width: 40, height: 40, resizeMode: 'contain' },
-  resNum: { fontSize: 28, fontWeight: 'bold' },
-  resSep: { fontSize: 20, color: '#aaa' },
+  resultTitle: { fontSize: 26, fontWeight: 'bold' },
+  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  resImg: { width: 56, height: 56, resizeMode: 'contain' },
+  resNum: { fontSize: 40, fontWeight: 'bold' },
+  resSep: { fontSize: 30, color: '#aaa' },
   resultBtns: { flexDirection: 'row', gap: 8 },
   btn: { flex: 1, paddingVertical: 11, paddingHorizontal: 12, backgroundColor: '#333', borderRadius: 12, alignItems: 'center' },
   btnTxt: { fontSize: 16, color: '#fff' },

@@ -9,7 +9,8 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#f5f5f0",
+      "imageWidth": 280
     },
     "ios": {
       "supportsTablet": false,
@@ -36,6 +37,7 @@
     },
     "owner": "yosuke0315",
     "plugins": [
+      "./withAndroidFix",
       "expo-asset",
       [
         "react-native-google-mobile-ads",
