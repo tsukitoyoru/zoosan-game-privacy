@@ -327,20 +327,23 @@ export default function App() {
   const splashOpacity = useRef(new Animated.Value(1)).current;
   const splashStarted = useRef(false);
 
-  const handleSplashLoad = () => {
-    console.log(`[SPLASH] image loaded ${ts()}`);
-    SplashScreen.hideAsync();
-    if (!splashStarted.current) {
-      splashStarted.current = true;
+  useEffect(() => {
+    (async () => {
+      await Asset.loadAsync(IMG1_SPLASH);
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      // JSのフェード完了後にネイティブスプラッシュを消す（ズームアニメーションを隠すため）
       setTimeout(() => {
         Animated.timing(splashOpacity, {
           toValue: 0,
           duration: 1500,
-          useNativeDriver: false,
-        }).start(() => setShowSplash(false));
+          useNativeDriver: true,
+        }).start(() => {
+          setShowSplash(false);
+          SplashScreen.hideAsync();
+        });
       }, 2000);
-    }
-  };
+    })();
+  }, []);
 
   // メニュー設定
   const [vsMode, setVsMode] = useState<'two' | 'cpu'>('cpu');
@@ -654,7 +657,7 @@ export default function App() {
       </SafeAreaView>
       {showSplash && (
         <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center', opacity: splashOpacity }]}>
-          <Image source={IMG1_SPLASH} style={{ width: 280, height: 153, resizeMode: 'contain' }} fadeDuration={0} onLoad={handleSplashLoad} onError={(e) => console.log(`[SPLASH] image error ${ts()}`, e.nativeEvent)} />
+          <Image source={IMG1_SPLASH} style={{ width: 280, height: 153, resizeMode: 'contain' }} fadeDuration={0} />
         </Animated.View>
       )}
       </SafeAreaProvider>

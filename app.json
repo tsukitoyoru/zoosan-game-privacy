@@ -7,7 +7,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "image": "./assets/splash-icon.png",
+      "image": "./assets/elephant1_splash.png",
       "resizeMode": "contain",
       "backgroundColor": "#f5f5f0",
       "imageWidth": 280
