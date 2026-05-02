@@ -1,20 +1,32 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Asset } from 'expo-asset';
 import {
+  ActivityIndicator,
+  Alert,
   Dimensions,
   Image,
-  SafeAreaView,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import MobileAds, { BannerAd, BannerAdSize, InterstitialAd, AdEventType } from 'react-native-google-mobile-ads';
+import { initConnection, fetchProducts, requestPurchase, purchaseUpdatedListener, finishTransaction, getAvailablePurchases } from 'react-native-iap';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const IMG1 = require('./assets/elephant1.png');
 const IMG2 = require('./assets/elephant2.png');
 const IMAGES = [IMG1, IMG2];
+
+const BANNER_ID = 'ca-app-pub-6677500513644811/8915839743';
+const INTERSTITIAL_ID = 'ca-app-pub-6677500513644811/1508123014';
+const REMOVE_ADS_SKU = 'remove_ads';
+const AD_FREE_KEY = '@zoosan_ad_free';
+const PRIVACY_POLICY_URL = 'https://tsukitoyoru.github.io/zoosan-game-privacy/privacy-policy.html';
 
 // ─── Game logic ───────────────────────────────────────────────────────────────
 
@@ -323,11 +335,74 @@ export default function App() {
   const [over, setOver] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [skipMsg, setSkipMsg] = useState('');
+  const [skipPlayer, setSkipPlayer] = useState<1 | 2 | null>(null);
   const [result, setResult] = useState('');
+  const [resultPlayer, setResultPlayer] = useState<1 | 2 | null>(null);
+
+  const [adFree, setAdFree] = useState(false);
+  const [iapPrice, setIapPrice] = useState('250円');
+  const [purchasing, setPurchasing] = useState(false);
+  const interstitialRef = useRef<InterstitialAd | null>(null);
+  const interstitialLoaded = useRef(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(AD_FREE_KEY).then(v => { if (v === 'true') setAdFree(true); });
+
+    MobileAds().initialize().then(() => loadInterstitial());
+
+    initConnection().then(async () => {
+      try {
+        const prods = await fetchProducts({ skus: [REMOVE_ADS_SKU] });
+        if (prods && prods.length) setIapPrice((prods[0] as any).localizedPrice ?? '250円');
+        const purchases = await getAvailablePurchases();
+        if (purchases.some(p => p.productId === REMOVE_ADS_SKU)) {
+          await AsyncStorage.setItem(AD_FREE_KEY, 'true');
+          setAdFree(true);
+        }
+      } catch {}
+    }).catch(() => {});
+
+    const sub = purchaseUpdatedListener(async (purchase) => {
+      if (purchase.transactionId) {
+        await finishTransaction({ purchase, isConsumable: false });
+        await AsyncStorage.setItem(AD_FREE_KEY, 'true');
+        setAdFree(true);
+        Alert.alert('', 'こうこくをけしました！');
+      }
+      setPurchasing(false);
+    });
+
+    return () => { sub.remove(); };
+  }, []);
+
+  function loadInterstitial() {
+    const ad = InterstitialAd.createForAdRequest(INTERSTITIAL_ID);
+    ad.addAdEventListener(AdEventType.LOADED, () => { interstitialLoaded.current = true; });
+    ad.addAdEventListener(AdEventType.ERROR, () => { interstitialLoaded.current = false; });
+    ad.addAdEventListener(AdEventType.CLOSED, () => { interstitialLoaded.current = false; loadInterstitial(); });
+    ad.load();
+    interstitialRef.current = ad;
+  }
+
+  function showInterstitial() {
+    if (!adFree && interstitialLoaded.current && interstitialRef.current) {
+      interstitialRef.current.show();
+    }
+  }
+
+  async function purchaseAdFree() {
+    if (purchasing) return;
+    setPurchasing(true);
+    try {
+      await requestPurchase({ request: { google: { skus: [REMOVE_ADS_SKU] } }, type: 'in-app' });
+    } catch {
+      setPurchasing(false);
+    }
+  }
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gameActive = useRef(false); // ゲーム進行中フラグ（タイマー内の判定用）
-  const advRef = useRef<(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number, hp: number) => void>();
+  const advRef = useRef<(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number, hp: number) => void>(undefined);
 
   function advance(b: Board, moved: number, md: number, lv: number, bmap: BMap, n: number, hp: number) {
     if (!gameActive.current) return;
@@ -341,17 +416,16 @@ export default function App() {
       const [p1, p2] = getScore(b, bmap, n, scoringMode);
       const humanWins = hp === 1 ? p1 > p2 : p2 > p1;
       setBoard(b); setOver(true); setThinking(false); setSkipMsg('');
-      setResult(
-        p1 === p2 ? 'ひきわけ！'
-          : md === 1 ? (humanWins ? 'かち！' : 'まけ')
-          : (p1 > p2 ? 'ぴんくのぞうのかち！' : 'あおのぞうのかち！')
-      );
+      if (p1 === p2) { setResult('ひきわけ！'); setResultPlayer(null); }
+      else if (md === 1) { setResult(humanWins ? 'あなたのかち！' : 'あなたのまけ'); setResultPlayer(null); }
+      else { setResult('のかち！'); setResultPlayer(p1 > p2 ? 1 : 2); }
+      showInterstitial();
       return;
     }
     if (!nm.length) {
-      const movedName = moved === 1 ? 'ぴんくのぞう' : 'あおのぞう';
       setBoard(b);
-      setSkipMsg(`おけるばしょがないよ！\n${movedName}のばんです`);
+      setSkipMsg('skip');
+      setSkipPlayer((3 - moved) as 1 | 2);
       if (md === 1 && moved !== hp) {
         setThinking(true);
         timer.current = setTimeout(() => {
@@ -362,7 +436,7 @@ export default function App() {
       }
       return;
     }
-    setBoard(b); setCur(next); setSkipMsg('');
+    setBoard(b); setCur(next); setSkipMsg(''); setSkipPlayer(null);
     if (md === 1 && next !== hp) {
       setThinking(true);
       timer.current = setTimeout(() => {
@@ -381,15 +455,16 @@ export default function App() {
     const n = gridSize;
     const b = newBoard(n);
     const bmap = gameMode === 'bonus' ? newBonus(n) : new Map<string, number>();
-    const hp: 1 | 2 = md === 1 ? (playerOrder === 'first' ? 2 : 1) : 1;
-    const cpuP = 3 - hp;
+    const hp: 1 | 2 = 1;
+    const cpuP: 1 | 2 = 2;
+    const firstCur: 1 | 2 = md === 1 ? (playerOrder === 'first' ? 1 : 2) : 1;
     setBoard(b); setBonus(bmap); setN(n);
     setMode(md); setLevel(lv); setScoringMode(gameMode); setHumanPlayer(hp);
-    setCur(2); setOver(false); setThinking(false);
-    setSkipMsg(''); setResult('');
+    setCur(firstCur); setOver(false); setThinking(false);
+    setSkipMsg(''); setSkipPlayer(null); setResult(''); setResultPlayer(null);
     gameActive.current = true;
     setInGame(true);
-    if (md === 1 && cpuP === 2) {
+    if (md === 1 && firstCur === cpuP) {
       setThinking(true);
       timer.current = setTimeout(() => {
         const m = cpuPick(b, cpuP, lv, n);
@@ -400,6 +475,7 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   function openMenu() { setMenuOpen(true); setShowHelp(false); }
   function closeMenu() { setMenuOpen(false); setShowHelp(false); }
@@ -418,13 +494,14 @@ export default function App() {
     advance(nb, cur, mode, level, bonus, N, humanPlayer);
   }
 
-  if (!ready) return <View style={s.overlay} />;
+  if (!ready) return <SafeAreaProvider><View style={s.overlay} /></SafeAreaProvider>;
 
   // ── メニュー ──
   if (!inGame) {
     const isCpu = vsMode === 'cpu';
     return (
-      <View style={s.overlay}>
+      <SafeAreaProvider>
+      <SafeAreaView style={s.overlay}>
         <StatusBar style="dark" />
         <ScrollView contentContainerStyle={s.menuScroll}>
           <View style={s.box}>
@@ -466,9 +543,37 @@ export default function App() {
             <TouchableOpacity style={s.startBtn} onPress={startGame}>
               <Text style={s.startTxt}>はじめる</Text>
             </TouchableOpacity>
+
+            <TouchableOpacity style={s.settingsBtn} onPress={() => setSettingsOpen(true)}>
+              <Text style={s.settingsTxt}>せってい</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
-      </View>
+
+        {settingsOpen && (
+          <View style={s.dlgOverlay}>
+            <View style={s.dlgBox}>
+              <TouchableOpacity style={s.dlgClose} onPress={() => setSettingsOpen(false)}>
+                <Text style={s.dlgCloseTxt}>×</Text>
+              </TouchableOpacity>
+              <Text style={s.dlgTitle}>せってい</Text>
+              {!adFree && (
+                <TouchableOpacity style={s.dlgBtn} onPress={() => { setSettingsOpen(false); purchaseAdFree(); }} disabled={purchasing}>
+                  {purchasing
+                    ? <ActivityIndicator color="#fff" />
+                    : <Text style={s.dlgBtnTxt}>こうこくをけす（{iapPrice}）</Text>
+                  }
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={s.dlgBtn} onPress={() => { setSettingsOpen(false); Linking.openURL(PRIVACY_POLICY_URL); }}>
+                <Text style={s.dlgBtnTxt}>プライバシーポリシー</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+      </SafeAreaView>
+      </SafeAreaProvider>
+
     );
   }
 
@@ -487,11 +592,14 @@ export default function App() {
     return cells;
   }));
   const turnLabel = over ? ''
-    : mode === 1 ? (cur !== humanPlayer ? 'あいてのばん' : 'あなたのばん')
-    : (cur === 1 ? 'ぴんくのぞうのばん' : 'あおのぞうのばん');
+    : mode === 1 ? (cur !== humanPlayer ? 'あいてのばんです' : 'あなたのばんです')
+    : 'のばんです';
+  const turnIconSrc = !over ? IMAGES[cur - 1] : null;
+  const turnIconFlip = !over && cur === 2;
   const piImgSize = N === 8 ? 44 : 56;
 
   return (
+    <SafeAreaProvider>
     <SafeAreaView style={s.screen}>
       <StatusBar style="dark" />
 
@@ -547,11 +655,38 @@ export default function App() {
         })}
       </View>
 
-      <Text style={s.msg}>{skipMsg || (!over ? turnLabel : '')}</Text>
+      {skipMsg && skipPlayer ? (
+        <View style={[s.msgRow, { flexDirection: 'column', gap: 2 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Image source={IMAGES[skipPlayer - 1]} style={[s.turnIcon, skipPlayer === 2 && s.flipH]} />
+            <Text style={s.msg}>はおけるばしょがないよ</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Image source={IMAGES[(3 - skipPlayer) - 1]} style={[s.turnIcon, (3 - skipPlayer) === 2 && s.flipH]} />
+            <Text style={s.msg}>のばんです</Text>
+          </View>
+        </View>
+      ) : (
+        <View style={s.msgRow}>
+          {!over && turnIconSrc ? (
+            <>
+              <Image source={turnIconSrc} style={[s.turnIcon, turnIconFlip && s.flipH]} />
+              <Text style={s.msg}>{turnLabel}</Text>
+            </>
+          ) : null}
+        </View>
+      )}
 
       {over && (
         <View style={[s.resultPanel, { width: BOARD_W }]}>
-          <Text style={s.resultTitle}>{result}</Text>
+          {resultPlayer ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Image source={IMAGES[resultPlayer - 1]} style={[s.turnIcon, resultPlayer === 2 && s.flipH]} />
+              <Text style={s.resultTitle}>{result}</Text>
+            </View>
+          ) : (
+            <Text style={s.resultTitle}>{result}</Text>
+          )}
           <View style={s.resultRow}>
             <Image source={IMAGES[0]} style={s.resImg} />
             <Text style={s.resNum}>{p1}</Text>
@@ -598,7 +733,11 @@ export default function App() {
           </View>
         </View>
       )}
+      {!adFree && (
+        <BannerAd unitId={BANNER_ID} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} />
+      )}
     </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
@@ -614,6 +753,8 @@ const s = StyleSheet.create({
   squareDesc: { fontSize: 12, color: '#888', textAlign: 'center' },
   startBtn: { marginTop: 16, backgroundColor: '#333', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   startTxt: { fontSize: 17, color: '#fff' },
+  settingsBtn: { marginTop: 32, backgroundColor: '#333', borderRadius: 12, paddingVertical: 13, alignItems: 'center' },
+  settingsTxt: { fontSize: 16, color: '#fff' },
 
   screen: { flex: 1, backgroundColor: '#f5f5f0', alignItems: 'center', paddingTop: 8 },
   menuRow: { alignItems: 'flex-end', marginBottom: 4, paddingRight: 12 },
@@ -629,7 +770,9 @@ const s = StyleSheet.create({
   hint: { width: '32%', height: '32%', borderRadius: 100, backgroundColor: 'rgba(0,0,0,0.15)' },
   badge: { position: 'absolute', bottom: 1, right: 2, fontSize: 11, fontWeight: 'bold', color: '#d4700a' },
 
-  msg: { fontSize: 17, fontWeight: 'bold', color: '#444', minHeight: 44, textAlign: 'center', marginTop: 8, lineHeight: 24 },
+  msg: { fontSize: 17, fontWeight: 'bold', color: '#444', textAlign: 'center', lineHeight: 24 },
+  msgRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 8 },
+  turnIcon: { width: 36, height: 36, resizeMode: 'contain', marginRight: 6 },
   menuBtn: { paddingVertical: 8, paddingHorizontal: 16, backgroundColor: '#333', borderRadius: 12, borderWidth: 1, borderColor: '#333' },
   menuBtnTxt: { fontSize: 22, color: '#fff' },
   dlgOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },

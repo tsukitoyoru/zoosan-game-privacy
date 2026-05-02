@@ -36,7 +36,14 @@
     },
     "owner": "yosuke0315",
     "plugins": [
-      "expo-asset"
+      "expo-asset",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-6677500513644811~9370287859"
+        }
+      ],
+      "react-native-iap"
     ]
   }
 }
