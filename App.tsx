@@ -29,8 +29,11 @@ const IMG1_SPLASH = require('./assets/elephant1_splash.png');
 const IMAGES = [IMG1, IMG2];
 
 
-const BANNER_ID = 'ca-app-pub-6677500513644811/8915839743';
-const INTERSTITIAL_ID = 'ca-app-pub-6677500513644811/1508123014';
+// TODO: リリース時に本番IDに戻す
+// const BANNER_ID = 'ca-app-pub-6677500513644811/8915839743';
+// const INTERSTITIAL_ID = 'ca-app-pub-6677500513644811/1508123014';
+const BANNER_ID = 'ca-app-pub-3940256099942544/6300978111';
+const INTERSTITIAL_ID = 'ca-app-pub-3940256099942544/1033173712';
 const REMOVE_ADS_SKU = 'remove_ads';
 const AD_FREE_KEY = '@zoosan_ad_free';
 const PRIVACY_POLICY_URL = 'https://tsukitoyoru.github.io/zoosan-game-privacy/privacy-policy.html';
@@ -348,7 +351,7 @@ export default function App() {
   // メニュー設定
   const [vsMode, setVsMode] = useState<'two' | 'cpu'>('cpu');
   const [difficulty, setDifficulty] = useState(1);
-  const [playerOrder, setPlayerOrder] = useState<'first' | 'second'>('first');
+  const [playerOrder, setPlayerOrder] = useState<'first' | 'second' | 'random'>('first');
   const [gridSize, setGridSize] = useState<4 | 6 | 8>(4);
   const [gameMode, setGameMode] = useState<'normal' | 'bonus' | 'square'>('normal');
 
@@ -375,6 +378,8 @@ export default function App() {
   const [restoring, setRestoring] = useState(false);
   const interstitialRef = useRef<InterstitialAd | null>(null);
   const interstitialLoaded = useRef(false);
+  const gameCount = useRef(0);
+  const pendingStartAfterAd = useRef(false);
 
   useEffect(() => {
     AsyncStorage.getItem(AD_FREE_KEY).then(v => {
@@ -419,14 +424,24 @@ export default function App() {
     const ad = InterstitialAd.createForAdRequest(INTERSTITIAL_ID);
     ad.addAdEventListener(AdEventType.LOADED, () => { interstitialLoaded.current = true; });
     ad.addAdEventListener(AdEventType.ERROR, () => { interstitialLoaded.current = false; });
-    ad.addAdEventListener(AdEventType.CLOSED, () => { interstitialLoaded.current = false; loadInterstitial(); });
+    ad.addAdEventListener(AdEventType.CLOSED, () => {
+      interstitialLoaded.current = false;
+      loadInterstitial();
+      if (pendingStartAfterAd.current) {
+        pendingStartAfterAd.current = false;
+        startGame();
+      }
+    });
     ad.load();
     interstitialRef.current = ad;
   }
 
-  function showInterstitial() {
-    if (!adFree && interstitialLoaded.current && interstitialRef.current) {
+  function handleMoichido() {
+    if (!adFree && gameCount.current > 0 && gameCount.current % 2 === 0 && interstitialLoaded.current && interstitialRef.current) {
+      pendingStartAfterAd.current = true;
       interstitialRef.current.show();
+    } else {
+      startGame();
     }
   }
 
@@ -473,7 +488,7 @@ export default function App() {
       if (p1 === p2) { setResult('ひきわけ！'); setResultPlayer(null); }
       else if (md === 1) { setResult(humanWins ? 'あなたのかち！' : 'あなたのまけ'); setResultPlayer(null); }
       else { setResult('のかち！'); setResultPlayer(p1 > p2 ? 1 : 2); }
-      showInterstitial();
+      gameCount.current++;
       return;
     }
     if (!nm.length) {
@@ -511,7 +526,8 @@ export default function App() {
     const bmap = gameMode === 'bonus' ? newBonus(n) : new Map<string, number>();
     const hp: 1 | 2 = 1;
     const cpuP: 1 | 2 = 2;
-    const firstCur: 1 | 2 = md === 1 ? (playerOrder === 'first' ? 1 : 2) : 1;
+    const resolvedOrder = playerOrder === 'random' ? (Math.random() < 0.5 ? 'first' : 'second') : playerOrder;
+    const firstCur: 1 | 2 = md === 1 ? (resolvedOrder === 'first' ? 1 : 2) : 1;
     setBoard(b); setBonus(bmap); setN(n);
     setMode(md); setLevel(lv); setScoringMode(gameMode); setHumanPlayer(hp);
     setCur(firstCur); setOver(false); setThinking(false);
@@ -539,6 +555,7 @@ export default function App() {
     closeMenu();
     if (timer.current) clearTimeout(timer.current);
     gameActive.current = false;
+    gameCount.current = 0;
     setInGame(false);
   }
 
@@ -569,9 +586,9 @@ export default function App() {
             />
             <PickerRow
               label="じゅんばん"
-              items={[{ label: 'さき', value: 'first' }, { label: 'あと', value: 'second' }]}
+              items={[{ label: 'さき', value: 'first' }, { label: 'あと', value: 'second' }, { label: 'らんだむ', value: 'random' }]}
               value={playerOrder}
-              onChange={v => setPlayerOrder(v as 'first' | 'second')}
+              onChange={v => setPlayerOrder(v as 'first' | 'second' | 'random')}
               disabled={!isCpu}
             />
             <PickerRow
@@ -654,6 +671,11 @@ export default function App() {
             </View>
           </View>
         )}
+        <View style={{ minHeight: adFree ? 0 : 60 }}>
+          {!adFree && (
+            <BannerAd unitId={BANNER_ID} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} />
+          )}
+        </View>
       </SafeAreaView>
       {showSplash && (
         <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center', opacity: splashOpacity }]}>
@@ -783,10 +805,10 @@ export default function App() {
             <Image source={IMAGES[1]} style={[s.resImg, s.flipH]} />
           </View>
           <View style={s.resultBtns}>
-            <TouchableOpacity style={s.btn} onPress={startGame}>
+            <TouchableOpacity style={s.btn} onPress={handleMoichido}>
               <Text style={s.btnTxt}>もういちど</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={s.btn} onPress={() => { if (timer.current) clearTimeout(timer.current); gameActive.current = false; setInGame(false); }}>
+            <TouchableOpacity style={s.btn} onPress={() => { if (timer.current) clearTimeout(timer.current); gameActive.current = false; gameCount.current = 0; setInGame(false); }}>
               <Text style={s.btnTxt}>とっぷへもどる</Text>
             </TouchableOpacity>
           </View>
@@ -840,11 +862,6 @@ export default function App() {
           </View>
         </View>
       )}
-      <View style={{ minHeight: adFree ? 0 : 60 }}>
-        {!adFree && (
-          <BannerAd unitId={BANNER_ID} size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER} />
-        )}
-      </View>
     </SafeAreaView>
     {showSplash && (
       <Animated.View style={[StyleSheet.absoluteFillObject, { backgroundColor: '#f5f5f0', alignItems: 'center', justifyContent: 'center', opacity: splashOpacity }]}>
